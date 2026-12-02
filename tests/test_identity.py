@@ -130,6 +130,53 @@ class IdentityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call_api("get", "/brand/logo/")).status_code, 404)
         self.assertEqual((await self.call_api("get", "/favicon.ico")).headers["location"], "/brand/logo")
 
+    async def test_site_signup_scope_limit_and_revoke(self):
+        owner = await self.enroll(self.store.owner_invite("Owner", "owner@example.com"))
+        await self.login(owner)
+        with self.store.connect(write=True) as db:
+            for site in ("taste", "private"):
+                db.execute("INSERT INTO sites (id, name, launch, callback, secret) VALUES (?, ?, ?, ?, ?)",
+                           (site, site, f"https://{site}.example.com", f"https://{site}.example.com/callback", "fixture"))
+
+        async def new_link():
+            result = await self.call_api("post", "/manage", data={
+                "action": "create-signup", "site": "taste", "uses": "1", "hours": "6",
+            })
+            self.assertEqual(result.status_code, 200, result.text)
+            return re.search(r"/join#([A-Za-z0-9_-]{43})", result.text)[1]
+
+        invite = await new_link()
+        await self.call_api("post", "/sign-out")
+        denied = await self.call_api("post", "/manage", data={"action": "create-signup", "site": "private"})
+        self.assertEqual(denied.status_code, 403)
+        profile = {"invite": invite, "name": "Friend", "email": "friend@example.com"}
+        impersonation = await self.call_api("post", "/passkeys/signup/begin", json={
+            **profile, "email": "owner@example.com",
+        })
+        self.assertEqual(impersonation.status_code, 409)
+        begin = await self.call_api("post", "/passkeys/signup/begin", json=profile)
+        self.assertEqual(begin.status_code, 200, begin.text)
+        friend = VirtualPasskey()
+        credential = friend.credential(begin.json["options"], enrollment=True)
+        result = await self.call_api("post", "/passkeys/signup/finish", json={"credential": credential})
+        self.assertEqual(result.status_code, 200, result.text)
+        exhausted = await self.call_api("post", "/passkeys/signup/begin", json={
+            **profile, "email": "next@example.com",
+        })
+        self.assertEqual(exhausted.status_code, 403)
+        await self.login(friend)
+        home = (await self.call_api("get", "/")).text
+        self.assertIn("https://taste.example.com", home)
+        self.assertNotIn("https://private.example.com", home)
+        await self.call_api("post", "/sign-out")
+        await self.login(owner)
+        invite = await new_link()
+        revoked = await self.call_api("post", "/manage", data={"action": "cancel-signup", "site": "taste"})
+        self.assertEqual(revoked.status_code, 303)
+        await self.call_api("post", "/sign-out")
+        begin = await self.call_api("post", "/passkeys/signup/begin", json={**profile, "invite": invite})
+        self.assertEqual(begin.status_code, 403)
+
     async def test_owner_guest_and_oidc(self):
         owner = await self.enroll(self.store.owner_invite("Owner", "owner@example.com"))
         await self.login(owner)
@@ -200,7 +247,10 @@ class IdentityTest(unittest.IsolatedAsyncioTestCase):
         invalid = await self.call_api("post", "/token", data={**exchange, "code_verifier": "x" * 43},
                                       auth=(site_a, secret))
         self.assertEqual(invalid.json["error"], "invalid_grant")
-        good = await self.call_api("post", "/token", data=exchange, auth=(site_a, secret))
+        good = await self.call_api(
+            "post", "/token", content=urlencode(exchange), auth=(site_a, secret),
+            headers={**USER_AGENT, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"},
+        )
         self.assertEqual(good.status_code, 200, good.text)
         contents = good.json
         keys = (await self.call_api("get", "/jwks.json")).json

@@ -13,6 +13,7 @@
     <label>{{ setup[0] }} <input readonly value="{{ setup[1] }}"></label>
     {% if setup[0] == "Enrollment link" %}<p>Share privately with the intended guest. The link expires after 24 hours or one enrollment.</p>
     {% elif setup[0] == "Recovery link" %}<p>Share privately with the intended guest. The link expires after 15 minutes or one enrollment.</p>
+    {% elif setup[0] == "Site sign-up link" %}<p>Anyone with this link can create an account for this site until the link expires or reaches its sign-up limit.</p>
     {% else %}<p>Store this secret before leaving the page.</p>{% endif %}
   </section>
   {% endif %}
@@ -86,6 +87,18 @@
   <section class="panel">
     <h2>Registered sites</h2>
     {% for site in sites %}
+    {% if site.enabled %}
+    <details class="entry">
+      <summary>{{ site.name }} sign-up link{% if site.id in signup_links %} · {{ signup_links[site.id] }} remaining{% endif %}</summary>
+      <form class="fields" action="/manage" method="post">
+        <input type="hidden" name="site" value="{{ site.id }}">
+        <label>Maximum sign-ups <input name="uses" type="number" min="1" max="100" value="20" required></label>
+        <label>Expires in hours <input name="hours" type="number" min="1" max="168" value="168" required></label>
+        <button name="action" value="create-signup">{{ "Replace sign-up link" if site.id in signup_links else "Create sign-up link" }}</button>
+        {% if site.id in signup_links %}<button name="action" value="cancel-signup">Revoke sign-up link</button>{% endif %}
+      </form>
+    </details>
+    {% endif %}
     <article class="entry">
       <h3>{{ site.name }}{% if not site.enabled %} <small>Disabled</small>{% endif %}</h3>
       <p>Client ID <code>{{ site.id }}</code></p>

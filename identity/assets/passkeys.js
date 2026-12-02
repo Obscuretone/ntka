@@ -1,10 +1,12 @@
 const button = document.querySelector("#passkey");
 const feedback = document.querySelector("#passkey-status");
-const invite = button?.dataset.mode === "invite" ? location.hash.slice(1) : "";
+const linkEnrollment = ["invite", "signup"].includes(button?.dataset.mode);
+const invite = linkEnrollment ? location.hash.slice(1) : "";
+const signup = document.querySelector("#signup-fields");
 
 if (invite) {
   history.replaceState(null, "", location.pathname);
-} else if (button?.dataset.mode === "invite") {
+} else if (linkEnrollment) {
   button.disabled = true;
   feedback.textContent = "Reopen the original enrollment link to continue.";
 }
@@ -64,6 +66,7 @@ async function post(path, body) {
 }
 
 button?.addEventListener("click", async () => {
+  if (signup && !signup.reportValidity()) return;
   if (!window.PublicKeyCredential) {
     feedback.textContent = "This browser cannot use passkeys here. Open the portal over HTTPS.";
     return;
@@ -73,7 +76,8 @@ button?.addEventListener("click", async () => {
   const mode = button.dataset.mode;
   const create = mode !== "login";
   try {
-    const { options } = await post(`/passkeys/${mode}/begin`, { invite, target: button.dataset.target });
+    const profile = signup ? Object.fromEntries(new FormData(signup)) : {};
+    const { options } = await post(`/passkeys/${mode}/begin`, { ...profile, invite, target: button.dataset.target });
     const publicKey = browserOptions(options, create);
     const credential = await (create
       ? navigator.credentials.create({ publicKey })
@@ -86,4 +90,9 @@ button?.addEventListener("click", async () => {
       : error.message;
     button.disabled = false;
   }
+});
+
+signup?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  button.click();
 });
